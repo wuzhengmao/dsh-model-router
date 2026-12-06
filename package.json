@@ -1,6 +1,6 @@
 {
   "name": "dsh-model-router",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "Injects the DSH session id into model-router requests, shows the routed instance and upstream model for the current session, and pins a session to a chosen instance.",
   "repository": {
