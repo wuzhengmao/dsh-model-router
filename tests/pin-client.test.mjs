@@ -251,17 +251,20 @@ function intersects(a, b) {
   return overlapsX(a, b) > 0 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0;
 }
 
-function assertHugged(menu, badge, viewport, input) {
+function assertHugged(menu, badge, viewport, side, input) {
+  assert.ok(side === "above" || side === "below", `未知展开方向 ${side}`);
   assert.ok(overlapsX(menu, badge) > 0, `水平方向必须与徽章重叠，实测菜单 ${JSON.stringify(menu)}`);
   const gap = edgeGap(menu, badge);
   assert.ok(gap >= 4 && gap <= 8, `与徽章边缘的间距必须是 4~8px，实测 ${gap}`);
   assert.ok(insideViewport(menu, viewport), `菜单必须完全在视口内，实测 ${JSON.stringify(menu)}`);
-  if (input !== undefined) {
-    assert.equal(intersects(menu, input), false, "菜单不能压住输入框可编辑区");
+  if (side === "above") {
+    assert.equal(intersects(menu, badge), false, "向上展开时不能覆盖触发它的徽章");
+  } else if (input !== undefined) {
+    assert.equal(intersects(menu, input), false, "只有向下展开时菜单才不能压住输入框可编辑区");
   }
 }
 
-test("the bottom-right badge keeps the menu on top of itself, not over the send button", () => {
+test("the bottom-right badge opens the card upward, right-aligned to the badge", () => {
   const bundle = loadClientBundle();
   const badge = badgeRect(1480, 820, 120, 28);
   const input = badgeRect(400, 700, 1200, 112);
@@ -269,11 +272,12 @@ test("the bottom-right badge keeps the menu on top of itself, not over the send 
   const menu = rectFromStyle(plan.style, null, VIEWPORT);
 
   // 徽章中心 1540 > 视口中线 → 右缘对齐徽章右缘（1600-200=1400），再夹进视口 1392。
-  assert.equal(plan.side, "below");
+  assert.equal(plan.side, "above");
   assert.equal(menu.left, 1392);
   assert.equal(menu.right, 1592);
-  assert.equal(menu.top, 854, "848 + 6px 间距");
-  assertHugged(menu, badge, VIEWPORT, input);
+  assert.equal(menu.bottom, 814, "820 - 6px 间距");
+  assert.equal(menu.top, 554, "260px 的卡片贴着徽章上缘");
+  assertHugged(menu, badge, VIEWPORT, plan.side, input);
 });
 
 test("the bottom-left badge is left-aligned to the badge", () => {
@@ -283,32 +287,46 @@ test("the bottom-left badge is left-aligned to the badge", () => {
   const plan = bundle.pinMenuLayout(badge, VIEWPORT, null);
   const menu = rectFromStyle(plan.style, null, VIEWPORT);
 
-  assert.equal(plan.side, "below");
+  assert.equal(plan.side, "above");
   assert.equal(menu.left, 96, "左半边时左缘对齐徽章左缘");
-  assertHugged(menu, badge, VIEWPORT, input);
+  assert.equal(menu.bottom, 814);
+  assertHugged(menu, badge, VIEWPORT, plan.side, input);
 });
 
-test("a mid-viewport badge gets the full-size card below it", () => {
+test("a mid-viewport badge gets the full-size card above it", () => {
   const bundle = loadClientBundle();
   const badge = badgeRect(740, 420, 120, 28);
   const input = badgeRect(600, 300, 400, 120);
   const plan = bundle.pinMenuLayout(badge, VIEWPORT, null);
   const menu = rectFromStyle(plan.style, null, VIEWPORT);
 
-  assert.equal(plan.side, "below");
+  assert.equal(plan.side, "above");
   assert.equal(plan.compact, false, "空间够时不压缩");
   assert.equal(menu.height, 260);
-  assertHugged(menu, badge, VIEWPORT, input);
+  assert.equal(menu.top, 154);
+  assertHugged(menu, badge, VIEWPORT, plan.side, input);
 });
 
-test("a badge flush against the viewport bottom flips above and still hugs", () => {
+test("a badge flush against the viewport bottom still opens upward and hugs", () => {
   const bundle = loadClientBundle();
   const badge = badgeRect(1480, 884, 120, 8);
   const plan = bundle.pinMenuLayout(badge, VIEWPORT, null);
   const menu = rectFromStyle(plan.style, null, VIEWPORT);
 
-  assert.equal(plan.side, "above", "下方放不下才翻到上方");
-  assertHugged(menu, badge, VIEWPORT);
+  assert.equal(plan.side, "above");
+  assertHugged(menu, badge, VIEWPORT, plan.side);
+});
+
+test("only a badge without usable room above flips the card below", () => {
+  const bundle = loadClientBundle();
+  const badge = badgeRect(1480, 4, 120, 28);
+  const input = badgeRect(400, 320, 1200, 112);
+  const plan = bundle.pinMenuLayout(badge, VIEWPORT, null);
+  const menu = rectFromStyle(plan.style, null, VIEWPORT);
+
+  assert.equal(plan.side, "below", "上方放不下时才翻到下方");
+  assert.equal(menu.top, 38, "32 + 6px 间距");
+  assertHugged(menu, badge, VIEWPORT, plan.side, input);
 });
 
 test("coordinates are converted into a containing block that captures fixed", () => {
@@ -320,13 +338,13 @@ test("coordinates are converted into a containing block that captures fixed", ()
   const plan = bundle.pinMenuLayout(badge, VIEWPORT, seat);
   const menu = rectFromStyle(plan.style, seat, VIEWPORT);
 
-  assertHugged(menu, badge, VIEWPORT, badgeRect(400, 700, 1200, 112));
-  assert.equal(Math.round(menu.top), 854);
+  assertHugged(menu, badge, VIEWPORT, plan.side, badgeRect(400, 700, 1200, 112));
+  assert.equal(Math.round(menu.top), 554);
 
-  // 上一版直接把视口数值当 fixed 坐标：bottom = 900 - 820 + 6 = 86，
-  // 于是菜单下缘落在 seat 底边上移 86px = y 766，比徽章上缘还高 54px。
-  const naiveBottom = VIEWPORT.height - badge.top + PLAN_GAP;
-  assert.ok(seat.bottom - naiveBottom < badge.top - 4, "旧算法确实会把菜单顶到徽章上方");
+  // 上一版直接把视口数值当 fixed 坐标：bottom = 900 - (820 - 6) = 86，
+  // 菜单下缘落在 seat 底边上移 86px = y 766，与徽章上缘差 54px 而不是 6px。
+  const naiveBottom = VIEWPORT.height - (badge.top - PLAN_GAP);
+  assert.ok(badge.top - (seat.bottom - naiveBottom) > 8, "旧算法确实会让菜单远离徽章");
 });
 
 test("the probes are read as the containing block that captures fixed", () => {
@@ -344,16 +362,39 @@ test("the probes are read as the containing block that captures fixed", () => {
   const badge = badgeRect(1054.9, 700, 159.3, 15);
   const plan = bundle.pinMenuLayout(badge, viewport, block);
   const menu = rectFromStyle(plan.style, block, viewport);
-  assert.equal(plan.side, "below");
-  assertHugged(menu, badge, viewport, badgeRect(350, 580, 900, 120));
+  assert.equal(plan.side, "above");
+  assertHugged(menu, badge, viewport, plan.side);
   // 旧算法在这里会把视口数值当 seat 坐标：left 多出 seat 的 280px 原点，
-  // bottom 少算 seat 底边与视口底边的 70px，菜单整个飘到发送箭头上方。
+  // 竖直方向把 800 - (700 - 6) = 106 写进 seat，菜单下缘落在 y 624，
+  // 与徽章上缘差了 76px，不再贴着 6px 间距。
   const naiveLeft = Math.max(8, Math.min(badge.left, viewport.width - 200 - 8));
-  const naiveBottom = viewport.height - badge.top + PLAN_GAP;
+  const naiveBottom = viewport.height - (badge.top - PLAN_GAP);
   assert.ok(block.left + naiveLeft - badge.left > 200, "旧算法水平偏移必须远大于徽章宽度");
   assert.ok(badge.top - (block.bottom - naiveBottom) > 8, "旧算法竖直偏移必须超过 8px 间距");
 
   assert.equal(bundle.containingBlockFrom(null, { left: 0, top: 0 }), null);
+});
+
+test("the real 1574x800 composer badge opens upward and stays fully visible", () => {
+  const bundle = loadClientBundle();
+  const viewport = { width: 1574, height: 800 };
+  const block = bundle.containingBlockFrom(
+    { left: 280, top: 547, right: 281, bottom: 548, width: 1, height: 1 },
+    { left: 1558, top: 729, right: 1559, bottom: 730, width: 1, height: 1 },
+  );
+  // 浏览器实测到的徽章矩形：位于 composer 底行右侧，可编辑区在它上方。
+  const badge = {
+    left: 1062.4, top: 705.0, right: 1221.7, bottom: 720.0, width: 159.3, height: 15,
+  };
+  const plan = bundle.pinMenuLayout(badge, viewport, block);
+  const menu = rectFromStyle(plan.style, block, viewport);
+
+  assert.equal(plan.side, "above", "徽章上方空间充足时必须向上展开");
+  assert.ok(insideViewport(menu, viewport), `卡片必须完整可见，实测 ${JSON.stringify(menu)}`);
+  assert.ok(Math.abs(menu.right - badge.right) < 1e-6, "右半边时右缘对齐徽章右缘");
+  assert.equal(menu.bottom, badge.top - PLAN_GAP, "底边贴住徽章上缘上方 6px");
+  assert.equal(menu.top, 439);
+  assertHugged(menu, badge, viewport, plan.side);
 });
 
 test("a zoomed containing block keeps the same viewport geometry", () => {
@@ -364,7 +405,7 @@ test("a zoomed containing block keeps the same viewport geometry", () => {
   const menu = rectFromStyle(plan.style, zoomed, VIEWPORT);
 
   assert.ok(parseFloat(plan.style.left) < menu.left, "写进 CSS 的数值要除以缩放系数");
-  assertHugged(menu, badge, { width: 2000, height: 1125 }, badgeRect(400, 700, 1200, 112));
+  assertHugged(menu, badge, { width: 2000, height: 1125 }, plan.side, badgeRect(400, 700, 1200, 112));
 });
 
 const PLAN_GAP = 6;
@@ -395,6 +436,7 @@ test("the open badge renders an opaque card with a scrollable list and a pinned 
   const menu = kids(root).find((child) => child.props["data-dsh-model-router-menu"] === "true");
   assert.ok(menu, "the card is a sibling of the measuring probes");
   assert.equal(menu.props.style.position, "fixed");
+  assert.equal(menu.props.style.zIndex, 2147483000, "卡片必须压在 composer 的输入框之上");
   assert.equal(menu.props.style.visibility, undefined);
   assert.equal(menu.props.style.whiteSpace, "normal", "the note must be able to wrap");
   assert.equal(menu.props.style.left, placement.style.left, "the measured placement is applied");
@@ -430,13 +472,15 @@ test("the card stays hidden until the containing block has been measured", () =>
   assert.equal(menu.props.style.top, undefined);
 });
 
-test("a cramped card drops the pinned note so the options get the room", () => {
+test("a cramped card above the badge drops the pinned note so the options get the room", () => {
   const helpers = loadClientBundle();
   const choices = helpers.buildPinChoices({
     ok: true,
     groups: [{ protocol: "anthropic", names: ["router-a/release", "router-b/express"] }],
   });
-  const placement = helpers.pinMenuLayout(badgeRect(1480, 808, 120, 28), VIEWPORT, null);
+  // 徽章上方只剩 86px（100 - 8 - 6），不足以放下完整卡片。
+  const placement = helpers.pinMenuLayout(badgeRect(1480, 100, 120, 28), VIEWPORT, null);
+  assert.equal(placement.side, "above");
   assert.equal(placement.compact, true);
   const bundle = loadClientBundle({
     route: null,
