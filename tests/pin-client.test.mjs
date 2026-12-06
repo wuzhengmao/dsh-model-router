@@ -540,3 +540,149 @@ test("the badge seat receives a translator from the host", async () => {
   assert.equal(props.t("pin.auto"), "自动");
   assert.match(props.t("pin.note"), /不会自动切换/);
 });
+
+// ---------------------------------------------------------------------
+// 关闭时机：卡片内部滚动不关闭；页面滚动/尺寸变化只重算；徽章消失才关闭。
+// 直接驱动导出的事件入口，用假的 document/window，不依赖真实浏览器。
+// ---------------------------------------------------------------------
+function createEventSink() {
+  const listeners = new Map();
+  return {
+    addEventListener(type, handler) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(handler);
+    },
+    removeEventListener(type, handler) {
+      listeners.get(type)?.delete(handler);
+    },
+    dispatch(type, event = {}) {
+      for (const handler of Array.from(listeners.get(type) ?? [])) handler(event);
+    },
+    count(type) {
+      return listeners.get(type)?.size ?? 0;
+    },
+  };
+}
+
+function menuWatcherHarness(bundle, { rect, viewport = { width: 1574, height: 800 }, rootFor } = {}) {
+  const doc = createEventSink();
+  const win = createEventSink();
+  const state = { rect, followed: 0, closed: 0, placement: null };
+  const root = {
+    contains(target) {
+      return target !== null && typeof target === "object" && target.insideCard === true;
+    },
+    getBoundingClientRect() {
+      return state.rect;
+    },
+  };
+  const stop = bundle.watchPinMenu({
+    document: doc,
+    window: win,
+    root: typeof rootFor === "function" ? rootFor : () => root,
+    viewport: () => viewport,
+    follow: () => {
+      state.followed += 1;
+      state.placement = bundle.pinMenuLayout(state.rect, viewport, null);
+    },
+    close: () => { state.closed += 1; },
+  });
+  return { doc, win, state, stop };
+}
+
+test("scrolling inside the card keeps it open and never replans", () => {
+  const bundle = loadClientBundle();
+  const { win, state } = menuWatcherHarness(bundle, {
+    rect: badgeRect(1062.4, 705, 159.3, 15),
+  });
+
+  win.dispatch("scroll", { target: { insideCard: true, node: "card-listbox" } });
+  assert.equal(state.closed, 0, "卡片内部列表滚动不能关闭卡片");
+  assert.equal(state.followed, 0, "卡片内部滚动与锚点无关，连重算都不做");
+});
+
+test("page scroll and resize keep the card open and follow the badge's new rect", () => {
+  const bundle = loadClientBundle();
+  const viewport = { width: 1574, height: 800 };
+  const { win, state } = menuWatcherHarness(bundle, {
+    rect: badgeRect(1062.4, 705, 159.3, 15),
+    viewport,
+  });
+
+  win.dispatch("scroll", { target: { insideCard: false } });
+  assert.equal(state.closed, 0, "页面滚动不能关闭卡片");
+  assert.equal(state.followed, 1);
+  assert.equal(state.placement.rect.bottom, 705 - PLAN_GAP);
+
+  state.rect = badgeRect(1062.4, 645, 159.3, 15);
+  win.dispatch("resize", {});
+  assert.equal(state.closed, 0, "窗口尺寸变化不能关闭卡片");
+  assert.equal(state.followed, 2);
+  assert.equal(state.placement.rect.bottom, state.rect.top - PLAN_GAP, "重算后底边贴住新的徽章上缘");
+  const menu = rectFromStyle(state.placement.style, null, viewport);
+  assert.equal(menu.bottom, state.rect.top - PLAN_GAP, "写回 CSS 的位置同样跟得上");
+});
+
+test("the card closes only when the badge leaves the viewport or cannot be measured", () => {
+  const bundle = loadClientBundle();
+  const viewport = { width: 1574, height: 800 };
+
+  // 徽章完全滚出视口下沿。
+  const gone = menuWatcherHarness(bundle, {
+    rect: badgeRect(1062.4, 810, 159.3, 15),
+    viewport,
+  });
+  gone.win.dispatch("scroll", { target: { insideCard: false } });
+  assert.equal(gone.state.closed, 1);
+  assert.equal(gone.state.followed, 0, "锚点不可见时不再重算位置");
+
+  // 徽章已从 DOM 移除，测量不到。
+  const missing = menuWatcherHarness(bundle, { rect: null, viewport, rootFor: () => null });
+  missing.win.dispatch("resize", {});
+  assert.equal(missing.state.closed, 1);
+
+  // 只露出一部分时仍然打开并重算。
+  const partial = menuWatcherHarness(bundle, {
+    rect: { left: 1062.4, top: 790, right: 1221.7, bottom: 805, width: 159.3, height: 15 },
+    viewport,
+  });
+  partial.win.dispatch("scroll", { target: { insideCard: false } });
+  assert.equal(partial.state.closed, 0);
+  assert.equal(partial.state.followed, 1);
+});
+
+test("Escape and outside clicks still close the card", () => {
+  const bundle = loadClientBundle();
+  const { doc, state } = menuWatcherHarness(bundle, {
+    rect: badgeRect(1062.4, 705, 159.3, 15),
+  });
+
+  doc.dispatch("keydown", { key: "Enter" });
+  assert.equal(state.closed, 0);
+  doc.dispatch("keydown", { key: "Escape" });
+  assert.equal(state.closed, 1);
+
+  doc.dispatch("mousedown", { target: { insideCard: true } });
+  assert.equal(state.closed, 1, "卡片内部点击不关闭");
+  doc.dispatch("mousedown", { target: { insideCard: false } });
+  assert.equal(state.closed, 2, "卡片与徽章之外的点击关闭");
+});
+
+test("the card watcher unregisters every listener when it stops", () => {
+  const bundle = loadClientBundle();
+  const { doc, win, state, stop } = menuWatcherHarness(bundle, {
+    rect: badgeRect(1062.4, 705, 159.3, 15),
+  });
+  assert.equal(doc.count("mousedown"), 1);
+  assert.equal(doc.count("keydown"), 1);
+  assert.equal(win.count("scroll"), 1);
+  assert.equal(win.count("resize"), 1);
+
+  stop();
+  assert.equal(doc.count("mousedown"), 0);
+  assert.equal(doc.count("keydown"), 0);
+  assert.equal(win.count("scroll"), 0);
+  assert.equal(win.count("resize"), 0);
+  win.dispatch("scroll", { target: { insideCard: false } });
+  assert.equal(state.followed, 0, "注销后不再响应事件");
+});
