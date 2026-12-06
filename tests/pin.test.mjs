@@ -269,7 +269,7 @@ test("the instances proxy sends Basic auth and returns grouped, deduplicated nam
         ok: true,
         groups: [
           { protocol: "anthropic", names: ["alpha", "beta"] },
-          { protocol: "openai", names: ["gamma"] },
+          { protocol: "openai", names: ["gamma", "alpha"] },
         ],
       });
       const serialized = JSON.stringify(body);
@@ -357,4 +357,78 @@ test("instanceGroups tolerates documents with no usable protocol sections", () =
   assert.equal(instanceGroups([]), undefined);
   assert.deepEqual(instanceGroups({}), []);
   assert.deepEqual(instanceGroups({ anthropic: { instances: [] }, other: 3 }), []);
+});
+
+test("instanceGroups reads the gateway's nested instances object in key order", () => {
+  // 与网关 GET /api/config 同形状：协议分组在 payload.instances 下面。
+  const gatewayDocument = {
+    listen: "0.0.0.0:0",
+    auth_token: "neutral-token",
+    admin_user: "operator",
+    admin_password: "neutral-password",
+    fallback: { enabled: false },
+    instances: {
+      openai: [
+        { name: "alpha", base_url: "https://example.invalid/v1", models: ["model-a"] },
+        { name: "beta", base_url: "https://example.invalid/v1", models: ["model-b"] },
+        { name: "gamma", base_url: "https://example.invalid/v1", models: ["model-c"] },
+      ],
+      anthropic: [
+        { name: "alpha", base_url: "https://example.invalid", roles: {} },
+        { name: "delta", base_url: "https://example.invalid", roles: {} },
+      ],
+    },
+  };
+
+  const groups = instanceGroups(gatewayDocument);
+  assert.deepEqual(groups, [
+    { protocol: "openai", names: ["alpha", "beta", "gamma"] },
+    { protocol: "anthropic", names: ["alpha", "delta"] },
+  ], "同名 alpha 必须分别留在两个协议分组里");
+  assert.equal(JSON.stringify(groups).includes("example.invalid"), false, "只返回实例名，不泄露地址");
+});
+
+test("instanceGroups deduplicates inside one protocol and skips unusable entries", () => {
+  const groups = instanceGroups({
+    instances: {
+      openai: [
+        { name: "alpha" },
+        { name: " alpha " },
+        { name: "" },
+        { name: "   " },
+        { name: 42 },
+        {},
+        null,
+        "alpha",
+        { name: "beta" },
+      ],
+      anthropic: [{ name: "alpha" }],
+    },
+  });
+  assert.deepEqual(groups, [
+    { protocol: "openai", names: ["alpha", "beta"] },
+    { protocol: "anthropic", names: ["alpha"] },
+  ]);
+});
+
+test("instanceGroups prefers the nested instances object over legacy top-level groups", () => {
+  assert.deepEqual(instanceGroups({
+    openai: { instances: [{ name: "legacy" }] },
+    instances: { anthropic: [{ name: "alpha" }] },
+  }), [{ protocol: "anthropic", names: ["alpha"] }]);
+});
+
+test("instanceGroups still accepts the legacy top-level grouping", () => {
+  assert.deepEqual(instanceGroups({
+    anthropic: { instances: [{ name: "alpha" }, { name: "beta" }] },
+    openai: { instances: [{ name: "gamma" }] },
+  }), [
+    { protocol: "anthropic", names: ["alpha", "beta"] },
+    { protocol: "openai", names: ["gamma"] },
+  ]);
+});
+
+test("an empty nested group map yields no groups", () => {
+  assert.deepEqual(instanceGroups({ instances: { openai: [] } }), []);
+  assert.deepEqual(instanceGroups({ instances: {} }), []);
 });

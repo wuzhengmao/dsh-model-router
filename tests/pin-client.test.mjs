@@ -36,8 +36,8 @@ test("pin choices keep Automatic out of the payload and deduplicate instance nam
   assert.deepEqual(choices.names, ["alpha", "beta", "gamma"]);
   assert.deepEqual(choices.groups, [
     { protocol: "anthropic", names: ["alpha", "beta"] },
-    { protocol: "openai", names: ["gamma"] },
-  ]);
+    { protocol: "openai", names: ["gamma", "beta"] },
+  ], "同名实例在不同协议下各自保留，只在协议内去重");
 });
 
 test("a failed or missing instance payload still yields a usable error code", () => {
