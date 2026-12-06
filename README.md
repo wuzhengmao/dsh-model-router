@@ -1,6 +1,6 @@
 # dsh-model-router
 
-给 DSH 发往 model-router 网关的请求注入会话标识，并在输入框工具行显示**当前会话最近一次被路由到的实例与上游模型**。同时提供一个插件配置页，网关地址与凭据不必再手改 `cordis.patch.yml`。
+给 DSH 发往 model-router 网关的请求注入会话标识，并在输入框工具行显示**当前会话最近一次被路由到的实例与上游模型**。徽章还可以把当前会话**锁定到指定实例**。同时提供一个插件配置页，网关地址与凭据不必再手改 `cordis.patch.yml`。
 
 徽章长这样（中性示例）：
 
@@ -18,6 +18,7 @@ DSH agent loop
       └─ llm-pi-ai 构造请求头
           └─ waterfall: llm-pi-ai/request-headers   ← 本插件监听
               └─ x-deepseek-harness-session-id: session-…
+              └─ x-model-router-pin: <实例名>        ← 仅当前会话已锁定时
                   └─ model-router（按会话粘性选实例）
                       └─ /api/ws 事件：snapshot / start / retry（带 8 位 session 短哈希）
                           └─ Host：sessionHash → { instName, upstreamModel, updatedAt }
@@ -101,6 +102,21 @@ DSH → 设置 → 插件 → `dsh-model-router` → 配置。字段直接写进
 
 profile 自己的 `cordis.patch.yml` 也可以按 `id` 覆盖（profile 层在本 bundle 层之后应用）。
 
+## 会话级路由锁定
+
+点击输入框工具行里的路由徽章会打开一个下拉菜单：
+
+- **自动**：不发送锁定头，网关按自己的策略为每条请求挑实例（默认行为）。
+- **实例名**：把**当前会话**钉在网关配置里的某个实例上。选定后，该会话的每个网关请求都会带上 `x-model-router-pin: <实例名>`。
+
+几个行为约定：
+
+- 锁定**只对当前会话生效**，按会话短哈希存放；其他会话不受影响。
+- 锁定只存在 Host 进程内存里：刷新页面仍然有效，DSH 重启（Host 进程退出）后清空，不写盘、不做跨进程同步。
+- **锁定后不会自动切换。** 如果锁定的实例正在熔断或配额耗尽，网关会直接返回 `503 pinned instance unavailable: <实例名> (<原因>)`，不会退回到别的实例，直到你在下拉里改选「自动」或另一个可用实例。菜单底部也会一直注明这一点。
+- 实例清单来自网关的管理接口 `GET /api/config`，由 Host 用配置页里的管理面账号密码代理拉取；浏览器不会拿到网关地址或凭据。网关没配置、凭据不对或网络不通时，下拉里仍然可以选回「自动」，并会显示一行错误说明，不会白屏。
+- 徽章呈现：自动时保持原样（`实例 → 模型`）；已锁定且当前路由与锁定实例一致时带锁形图标；路由与锁定实例不一致时（通常说明锁定实例已不可用）整段显示警示色，tooltip 里会说明原因和「不会切换」的后果。
+
 ## 凭据与可见性
 
 - 管理面凭据只存在于 Host 进程；`Authorization: Basic …` 走 Node `WebSocket` 的握手头，**不放进 URL**。
@@ -118,11 +134,14 @@ profile 自己的 `cordis.patch.yml` 也可以按 `id` 覆盖（profile 层在�
 | 插件页里没有配置卡片 | DSH 版本过旧，或 `@deepseek-ai/schemastery` 无法解析；徽章不受影响 |
 | 浏览器端点 401 | 同源会话未认证；请通过 DSH Web UI 访问，而不是直接拿短哈希请求 |
 | 重启后要等一条消息才显示路由 | 事件在内存里；重连快照只包含网关最近的请求环 |
+| 锁定后请求报 `503 pinned instance unavailable: …` | 锁定的实例正在熔断或配额耗尽。这是锁定语义本身：不会退回其他实例，改选「自动」或另一个可用实例即可恢复 |
+| 下拉里看不到实例 | 实例清单由 Host 用管理面凭据代理 `GET /api/config`；凭据缺失、密码错误或网关不可达时下拉会显示对应错误行，此时仍可选「自动」 |
 
 ## 开发
 
 ```bash
-node --test tests/          # 72 个用例
+npm test                   # 97 个用例
+node --test tests/         # 等价写法
 node --test "tests/*.test.mjs"
 ```
 

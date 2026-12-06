@@ -1,8 +1,8 @@
 {
   "name": "dsh-model-router",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
-  "description": "Injects the DSH session id into model-router requests and shows the routed instance and upstream model for the current session.",
+  "description": "Injects the DSH session id into model-router requests, shows the routed instance and upstream model for the current session, and pins a session to a chosen instance.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/wuzhengmao/dsh-model-router.git"
@@ -15,6 +15,9 @@
     "node": ">=22.0.0"
   },
   "main": "lib/index.js",
+  "scripts": {
+    "test": "node --test tests/"
+  },
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",

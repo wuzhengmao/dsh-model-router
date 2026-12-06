@@ -8,7 +8,7 @@ const BUNDLE_PATH = new URL("../lib/client.js", import.meta.url);
  * Execute the client bundle the way the browser module loader does, so tests
  * exercise the exact shipped artifact instead of a parallel copy.
  */
-export function loadClientBundle({ route = null } = {}) {
+export function loadClientBundle({ route = null, pin = null, states = [], viewport = null } = {}) {
   const source = fs.readFileSync(BUNDLE_PATH, "utf8");
   let registration;
   const window = {
@@ -18,16 +18,29 @@ export function loadClientBundle({ route = null } = {}) {
       },
     },
   };
+  if (viewport !== null) {
+    if (typeof viewport.width === "number") window.innerWidth = viewport.width;
+    if (typeof viewport.height === "number") window.innerHeight = viewport.height;
+  }
   new Function("window", source)(window);
   if (registration?.id !== "dsh-model-router") {
     throw new Error(`client bundle must register as the package name, saw ${JSON.stringify(registration?.id)}`);
   }
+    // The first hook slots are the component's `route`, `pin`, and then any
+  // `states` the test wants to force; values render a state without effects.
+  const forced = [route, pin, ...(Array.isArray(states) ? states : [])];
+  let stateIndex = 0;
   const ReactStub = {
     useMemo(run) {
       return run();
     },
+    useRef(initial) {
+      return { current: initial === undefined ? null : initial };
+    },
     useState(initial) {
-      return [route === null ? initial : route, () => {}];
+      const value = forced[stateIndex];
+      stateIndex += 1;
+      return [value === null || value === undefined ? initial : value, () => {}];
     },
     useEffect() {},
     createElement(type, props, ...children) {
@@ -71,20 +84,39 @@ const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 /**
  * A stand-in model-router: answers `/anthropic/v1/messages` (recording the
- * session header it received) and upgrades `/api/ws` only for the expected
- * Basic credentials.
+ * session and pin headers it received), serves `/api/config` for administrators
+ * with the expected Basic credentials, and upgrades `/api/ws` only for those
+ * credentials.
  */
-export function createFakeRouter({ username, password }) {
+export function createFakeRouter({ username, password, config, instances } = {}) {
   const expectedAuthorization = `Basic ${Buffer.from(`${username}:${password}`, "utf8").toString("base64")}`;
   const requests = [];
+  const configRequests = [];
   let sockets = 0;
   const frames = [];
 
   const server = http.createServer((req, res) => {
     if (req.url === "/anthropic/v1/messages" && req.method === "POST") {
-      requests.push({ session: req.headers["x-deepseek-harness-session-id"] ?? null });
+      requests.push({
+        session: req.headers["x-deepseek-harness-session-id"] ?? null,
+        pin: req.headers["x-model-router-pin"] ?? null,
+      });
       res.writeHead(200, { "content-type": "application/json" });
       res.end("{}");
+      return;
+    }
+    if (req.url === "/api/config" && req.method === "GET") {
+      configRequests.push(req.headers.authorization ?? null);
+      if (req.headers.authorization !== expectedAuthorization) {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end('{"error":"unauthorized"}');
+        return;
+      }
+      const document = config !== undefined
+        ? config
+        : { anthropic: { instances: (instances ?? []).map((name) => ({ name })) } };
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(document));
       return;
     }
     res.writeHead(404);
@@ -114,6 +146,7 @@ export function createFakeRouter({ username, password }) {
       return sockets;
     },
     requests,
+    configRequests,
     send(event) {
       const frame = encodeTextFrame(JSON.stringify(event));
       frames.push(event);
