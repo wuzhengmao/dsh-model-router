@@ -204,58 +204,206 @@ test("an automatic badge keeps the exact old markup", () => {
   assert.equal(element.props.title, "—");
 });
 
-test("the popover opens below the badge whenever that avoids the composer", () => {
-  const bundle = loadClientBundle({ viewport: { width: 1024, height: 768 } });
+// ---------------------------------------------------------------------
+// 位置用例：一律按几何关系断言。pinMenuLayout 返回 style（写进 CSS 的值，
+// 单位是 fixed 真实包含块的坐标系）与 rect（期望的视口矩形）。rectFromStyle
+// 再把 style 按同一个包含块换算回视口坐标，等价于浏览器实测到的矩形。
+// ---------------------------------------------------------------------
+const VIEWPORT = { width: 1600, height: 900 };
 
-  const below = bundle.pinMenuPosition({ left: 400, top: 300, bottom: 316, width: 120 });
-  assert.equal(below.top, "322px", "it must not cover the input above the badge");
-  assert.equal(below.bottom, undefined);
-  assert.equal(below.maxHeight, "260px");
+function badgeRect(left, top, width, height) {
+  return {
+    left, top, width, height,
+    right: left + width,
+    bottom: top + height,
+  };
+}
 
-  const above = bundle.pinMenuPosition({ left: 400, top: 700, bottom: 716, width: 120 });
-  assert.equal(above.top, undefined, "there is no room below, so the only side left is above");
-  assert.equal(above.bottom, "74px");
+function identityBlock(viewport) {
+  return {
+    left: 0, top: 0, right: viewport.width, bottom: viewport.height, scaleX: 1, scaleY: 1,
+  };
+}
 
-  const clamped = bundle.pinMenuPosition({ left: 150, top: 200, bottom: 216, width: 120 });
-  assert.equal(clamped.width, "200px");
-  assert.ok(parseFloat(clamped.left) >= 8);
+/** 把 CSS 数值换算回视口矩形（浏览器里应当实测到同一个盒子）。 */
+function rectFromStyle(style, block, viewport) {
+  const cb = block ?? identityBlock(viewport);
+  const width = parseFloat(style.width) * cb.scaleX;
+  const height = parseFloat(style.maxHeight) * cb.scaleY;
+  const left = cb.left + parseFloat(style.left) * cb.scaleX;
+  const top = style.top === undefined
+    ? cb.bottom - parseFloat(style.bottom) * cb.scaleY - height
+    : cb.top + parseFloat(style.top) * cb.scaleY;
+  return { left, top, width, height, right: left + width, bottom: top + height };
+}
 
-  const defaults = loadClientBundle({ viewport: {} });
-  assert.equal(defaults.pinMenuPosition(null).maxHeight, "260px");
+function overlapsX(menu, badge) {
+  return Math.min(menu.right, badge.right) - Math.max(menu.left, badge.left);
+}
+function insideViewport(menu, viewport) {
+  return menu.left >= 0 && menu.top >= 0 && menu.right <= viewport.width && menu.bottom <= viewport.height;
+}
+/** 菜单与徽章相邻边缘的间距：在下方时是 menu.top - badge.bottom，在上方时反过来。 */
+function edgeGap(menu, badge) {
+  return menu.top >= badge.bottom ? menu.top - badge.bottom : badge.top - menu.bottom;
+}
+function intersects(a, b) {
+  return overlapsX(a, b) > 0 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0;
+}
+
+function assertHugged(menu, badge, viewport, input) {
+  assert.ok(overlapsX(menu, badge) > 0, `水平方向必须与徽章重叠，实测菜单 ${JSON.stringify(menu)}`);
+  const gap = edgeGap(menu, badge);
+  assert.ok(gap >= 4 && gap <= 8, `与徽章边缘的间距必须是 4~8px，实测 ${gap}`);
+  assert.ok(insideViewport(menu, viewport), `菜单必须完全在视口内，实测 ${JSON.stringify(menu)}`);
+  if (input !== undefined) {
+    assert.equal(intersects(menu, input), false, "菜单不能压住输入框可编辑区");
+  }
+}
+
+test("the bottom-right badge keeps the menu on top of itself, not over the send button", () => {
+  const bundle = loadClientBundle();
+  const badge = badgeRect(1480, 820, 120, 28);
+  const input = badgeRect(400, 700, 1200, 112);
+  const plan = bundle.pinMenuLayout(badge, VIEWPORT, null);
+  const menu = rectFromStyle(plan.style, null, VIEWPORT);
+
+  // 徽章中心 1540 > 视口中线 → 右缘对齐徽章右缘（1600-200=1400），再夹进视口 1392。
+  assert.equal(plan.side, "below");
+  assert.equal(menu.left, 1392);
+  assert.equal(menu.right, 1592);
+  assert.equal(menu.top, 854, "848 + 6px 间距");
+  assertHugged(menu, badge, VIEWPORT, input);
 });
+
+test("the bottom-left badge is left-aligned to the badge", () => {
+  const bundle = loadClientBundle();
+  const badge = badgeRect(96, 820, 120, 28);
+  const input = badgeRect(32, 700, 1200, 112);
+  const plan = bundle.pinMenuLayout(badge, VIEWPORT, null);
+  const menu = rectFromStyle(plan.style, null, VIEWPORT);
+
+  assert.equal(plan.side, "below");
+  assert.equal(menu.left, 96, "左半边时左缘对齐徽章左缘");
+  assertHugged(menu, badge, VIEWPORT, input);
+});
+
+test("a mid-viewport badge gets the full-size card below it", () => {
+  const bundle = loadClientBundle();
+  const badge = badgeRect(740, 420, 120, 28);
+  const input = badgeRect(600, 300, 400, 120);
+  const plan = bundle.pinMenuLayout(badge, VIEWPORT, null);
+  const menu = rectFromStyle(plan.style, null, VIEWPORT);
+
+  assert.equal(plan.side, "below");
+  assert.equal(plan.compact, false, "空间够时不压缩");
+  assert.equal(menu.height, 260);
+  assertHugged(menu, badge, VIEWPORT, input);
+});
+
+test("a badge flush against the viewport bottom flips above and still hugs", () => {
+  const bundle = loadClientBundle();
+  const badge = badgeRect(1480, 884, 120, 8);
+  const plan = bundle.pinMenuLayout(badge, VIEWPORT, null);
+  const menu = rectFromStyle(plan.style, null, VIEWPORT);
+
+  assert.equal(plan.side, "above", "下方放不下才翻到上方");
+  assertHugged(menu, badge, VIEWPORT);
+});
+
+test("coordinates are converted into a containing block that captures fixed", () => {
+  const bundle = loadClientBundle();
+  const badge = badgeRect(1480, 820, 120, 28);
+  // DSH 的 composerSeat 是 position: sticky + will-change: transform，实测会捕获
+  // fixed 后代：它的盒子在 y=640..852，视口高度数值在那里毫无意义。
+  const seat = { left: 0, top: 640, right: 1600, bottom: 852, scaleX: 1, scaleY: 1 };
+  const plan = bundle.pinMenuLayout(badge, VIEWPORT, seat);
+  const menu = rectFromStyle(plan.style, seat, VIEWPORT);
+
+  assertHugged(menu, badge, VIEWPORT, badgeRect(400, 700, 1200, 112));
+  assert.equal(Math.round(menu.top), 854);
+
+  // 上一版直接把视口数值当 fixed 坐标：bottom = 900 - 820 + 6 = 86，
+  // 于是菜单下缘落在 seat 底边上移 86px = y 766，比徽章上缘还高 54px。
+  const naiveBottom = VIEWPORT.height - badge.top + PLAN_GAP;
+  assert.ok(seat.bottom - naiveBottom < badge.top - 4, "旧算法确实会把菜单顶到徽章上方");
+});
+
+test("the probes are read as the containing block that captures fixed", () => {
+  const bundle = loadClientBundle();
+  // 浏览器里实测到的两个 1px 探针（DSH composerSeat：left 280、bottom 730，视口 1574x800）
+  const block = bundle.containingBlockFrom(
+    { left: 280, top: 547, right: 281, bottom: 548, width: 1, height: 1 },
+    { left: 1558, top: 729, right: 1559, bottom: 730, width: 1, height: 1 },
+  );
+  assert.deepEqual(block, {
+    left: 280, top: 547, right: 1559, bottom: 730, scaleX: 1, scaleY: 1,
+  });
+
+  const viewport = { width: 1574, height: 800 };
+  const badge = badgeRect(1054.9, 700, 159.3, 15);
+  const plan = bundle.pinMenuLayout(badge, viewport, block);
+  const menu = rectFromStyle(plan.style, block, viewport);
+  assert.equal(plan.side, "below");
+  assertHugged(menu, badge, viewport, badgeRect(350, 580, 900, 120));
+  // 旧算法在这里会把视口数值当 seat 坐标：left 多出 seat 的 280px 原点，
+  // bottom 少算 seat 底边与视口底边的 70px，菜单整个飘到发送箭头上方。
+  const naiveLeft = Math.max(8, Math.min(badge.left, viewport.width - 200 - 8));
+  const naiveBottom = viewport.height - badge.top + PLAN_GAP;
+  assert.ok(block.left + naiveLeft - badge.left > 200, "旧算法水平偏移必须远大于徽章宽度");
+  assert.ok(badge.top - (block.bottom - naiveBottom) > 8, "旧算法竖直偏移必须超过 8px 间距");
+
+  assert.equal(bundle.containingBlockFrom(null, { left: 0, top: 0 }), null);
+});
+
+test("a zoomed containing block keeps the same viewport geometry", () => {
+  const bundle = loadClientBundle();
+  const badge = badgeRect(1480, 820, 120, 28);
+  const zoomed = { left: 0, top: 0, right: 2000, bottom: 1125, scaleX: 1.25, scaleY: 1.25 };
+  const plan = bundle.pinMenuLayout(badge, VIEWPORT, zoomed);
+  const menu = rectFromStyle(plan.style, zoomed, VIEWPORT);
+
+  assert.ok(parseFloat(plan.style.left) < menu.left, "写进 CSS 的数值要除以缩放系数");
+  assertHugged(menu, badge, { width: 2000, height: 1125 }, badgeRect(400, 700, 1200, 112));
+});
+
+const PLAN_GAP = 6;
 
 test("the open badge renders an opaque card with a scrollable list and a pinned note", () => {
   const payload = {
     ok: true,
     groups: [{ protocol: "anthropic", names: ["router-a/release", "router-b/express"] }],
   };
-  const choices = loadClientBundle().buildPinChoices(payload);
+  const helpers = loadClientBundle();
+  const choices = helpers.buildPinChoices(payload);
+  const placement = helpers.pinMenuLayout(
+    badgeRect(740, 420, 120, 28),
+    { width: 1280, height: 900 },
+    null,
+  );
   const bundle = loadClientBundle({
     route: { instName: "router-a/release", upstreamModel: "deepseek-v3" },
     pin: "router-a/release",
-    states: [
-      true,
-      true,
-      { left: 400, top: 300, bottom: 316, width: 120 },
-      choices,
-      false,
-      false,
-      false,
-    ],
-    viewport: { width: 1024, height: 768 },
+    // 顺序：route, pin, enabled, open, placement, choices, loading, saveFailed, hovered
+    states: [true, true, placement, choices, false, false, false],
+    viewport: { width: 1280, height: 900 },
   });
   const t = zhTranslator(bundle);
   const root = bundle.RouterRouteLine({ sessionId: "session-x", t });
 
   assert.equal(root.props.style.opacity, "1", "the badge must not dim the popover with opacity");
-  const menu = kids(root).at(-1);
+  const menu = kids(root).find((child) => child.props["data-dsh-model-router-menu"] === "true");
+  assert.ok(menu, "the card is a sibling of the measuring probes");
   assert.equal(menu.props.style.position, "fixed");
+  assert.equal(menu.props.style.visibility, undefined);
   assert.equal(menu.props.style.whiteSpace, "normal", "the note must be able to wrap");
+  assert.equal(menu.props.style.left, placement.style.left, "the measured placement is applied");
 
   const card = kids(menu);
   const listbox = card.find((child) => child.props.role === "listbox");
-  const footer = card.at(-1);
+  const footer = card.find((child) => child.props["data-dsh-model-router-menu-footer"] === "true");
   assert.ok(listbox, "the options live in a scrollable listbox");
+  assert.ok(footer, "the note lives below it");
   assert.match(flattenText(footer), /不会自动切换/);
   assert.equal(flattenText(listbox).includes("不会自动切换"), false);
   const options = kids(listbox).filter((child) => child.props.role === "option");
@@ -267,6 +415,47 @@ test("the open badge renders an opaque card with a scrollable list and a pinned 
     options.filter((child) => child.props["aria-selected"] === "true").length,
     1,
     "exactly one row is selected",
+  );
+});
+
+test("the card stays hidden until the containing block has been measured", () => {
+  const bundle = loadClientBundle({
+    route: null,
+    pin: null,
+    states: [true, true, null, null, false, false, false],
+  });
+  const root = bundle.RouterRouteLine({ sessionId: "session-x", t: zhTranslator(bundle) });
+  const menu = kids(root).find((child) => child.props["data-dsh-model-router-menu"] === "true");
+  assert.equal(menu.props.style.visibility, "hidden");
+  assert.equal(menu.props.style.top, undefined);
+});
+
+test("a cramped card drops the pinned note so the options get the room", () => {
+  const helpers = loadClientBundle();
+  const choices = helpers.buildPinChoices({
+    ok: true,
+    groups: [{ protocol: "anthropic", names: ["router-a/release", "router-b/express"] }],
+  });
+  const placement = helpers.pinMenuLayout(badgeRect(1480, 808, 120, 28), VIEWPORT, null);
+  assert.equal(placement.compact, true);
+  const bundle = loadClientBundle({
+    route: null,
+    pin: "router-a/release",
+    states: [true, true, placement, choices, false, false, false],
+    viewport: VIEWPORT,
+  });
+  const root = bundle.RouterRouteLine({ sessionId: "session-x", t: zhTranslator(bundle) });
+  const menu = kids(root).find((child) => child.props["data-dsh-model-router-menu"] === "true");
+  const card = kids(menu);
+  const listbox = card.find((child) => child.props.role === "listbox");
+
+  assert.equal(card.some((child) => child.props["data-dsh-model-router-menu-footer"] === "true"), false);
+  assert.equal(flattenText(listbox).includes("不会自动切换"), false);
+  assert.deepEqual(
+    kids(listbox)
+      .filter((child) => child.props.role === "option")
+      .map((child) => flattenText(child).replace("✓", "")),
+    ["自动", "router-a/release", "router-b/express"],
   );
 });
 

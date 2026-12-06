@@ -43,6 +43,7 @@ export function loadClientBundle({ route = null, pin = null, states = [], viewpo
       return [value === null || value === undefined ? initial : value, () => {}];
     },
     useEffect() {},
+    useLayoutEffect() {},
     createElement(type, props, ...children) {
       return { type, props, children };
     },
