@@ -1,0 +1,14 @@
+# dsh-model-router bundle layer.
+#
+# Injects x-deepseek-harness-session-id on model-router requests and shows
+# the current session's routed instance/upstream model in the composer row.
+# Credentials are intentionally absent: fill them in through the plugin's
+# configuration page, or point the plugin at the DSH_ROUTER_ROUTE_USERNAME /
+# DSH_ROUTER_ROUTE_PASSWORD environment variables.
+- insert:
+    - id: dsh-model-router
+      name: dsh-model-router
+      config:
+        enabled: true
+        baseUrl: http://127.0.0.1:18080
+        order: 25

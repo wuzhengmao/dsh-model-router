@@ -1,0 +1,49 @@
+{
+  "name": "dsh-model-router",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Injects the DSH session id into model-router requests and shows the routed instance and upstream model for the current session.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wuzhengmao/dsh-model-router.git"
+  },
+  "bugs": {
+    "url": "https://github.com/wuzhengmao/dsh-model-router/issues"
+  },
+  "homepage": "https://github.com/wuzhengmao/dsh-model-router#readme",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "locale",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-settings-plugins",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": "~3.19.0"
+  }
+}
