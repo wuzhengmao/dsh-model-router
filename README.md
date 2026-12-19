@@ -140,7 +140,7 @@ profile 自己的 `cordis.patch.yml` 也可以按 `id` 覆盖（profile 层在�
 ## 开发
 
 ```bash
-npm test                   # 97 个用例
+npm test                   # 123 个用例
 node --test tests/         # 等价写法
 node --test "tests/*.test.mjs"
 ```
@@ -158,7 +158,7 @@ MODEL_ROUTER_CONFIG=/path/to/config.json node scripts/live-check.mjs
 
 ## 已知边界
 
-- 只使用官方扩展点：`llm-pi-ai/request-headers` 瀑布、`conversation.input.right` 与 `plugins.bundle.config` 槽位、`webServer.register`、`connection.requestRejection`、`configForms`。不改 DSH 源码。
+- 只使用官方扩展点：`llm-pi-ai/request-headers` 瀑布、`conversation.input.right` 与 `plugins.bundle.config` 槽位、`webServer.register`、`connection.isTrustedRequest` / `connection.requestRejection`（按存在性探测，兼容新旧版本线）、`configForms`。不改 DSH 源码。
 - Host 端只用 Node 内置模块与相对导入；Client bundle 手写，只 `require("react")`。
 - 会话短哈希是 32 位截断，理论上可能碰撞；实际会话量下可忽略。
 - 注入会话头后，网关的会话粘性会对 DSH 生效——这正是插件的目标，不做规避。

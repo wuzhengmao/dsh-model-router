@@ -9,6 +9,7 @@
 import "./bundle-package.test.mjs";
 import "./client-bundle.test.mjs";
 import "./config.test.mjs";
+import "./authorize.test.mjs";
 import "./endpoint.test.mjs";
 import "./headers.test.mjs";
 import "./integration.test.mjs";

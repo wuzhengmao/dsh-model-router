@@ -14,7 +14,10 @@ test("package declares both a bundle patch layer and a web client half", () => {
   assert.equal(pkg.dsh.client.platform, "web");
   assert.ok(pkg.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-conversation"));
   assert.ok(pkg.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-settings"));
-  assert.ok(pkg.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-settings-plugins"));
+  // 0.3.0 删掉了 settings-plugins 包；plugin-manager 自 0.2.1 起一直存在，
+  // 两代都提供 plugins.bundle.config 插槽。
+  assert.ok(pkg.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-plugin-manager"));
+  assert.equal(pkg.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-settings-plugins"), false);
   assert.equal(pkg.dependencies, undefined);
   assert.equal(pkg.peerDependencies["@deepseek-ai/schemastery"], "~3.19.0");
 });

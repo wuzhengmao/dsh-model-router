@@ -148,10 +148,43 @@ test("the authorize hook rejects before any route data is revealed", async () =>
   });
 });
 
-test("a throwing authorize hook fails closed", async () => {
+test("the authorize hook's status and undefined results keep their meaning", async () => {
   const store = new RouteStore();
-  await withServer(endpointServer(store, { authorize: () => { throw new Error("boom"); } }), async (origin) => {
-    const response = await fetch(`${origin}/dsh-model-router/config`);
-    assert.equal(response.status, 403);
-  });
+  const cases = [
+    [undefined, 200],
+    [null, 200],
+    [403, 403],
+    [401, 401],
+  ];
+  for (const [answer, status] of cases) {
+    await withServer(endpointServer(store, { authorize: () => answer }), async (origin) => {
+      const response = await fetch(`${origin}/dsh-model-router/config`);
+      assert.equal(response.status, status, `authorize returning ${answer}`);
+      if (status === 401) assert.equal(await response.text(), "unauthorized");
+      if (status === 403) assert.equal(await response.text(), "forbidden");
+    });
+  }
+});
+
+test("a throwing authorize hook answers 500 and logs to stderr", async () => {
+  const store = new RouteStore();
+  const original = process.stderr.write;
+  let logged = "";
+  process.stderr.write = (chunk) => {
+    logged += String(chunk);
+    return true;
+  };
+  try {
+    await withServer(endpointServer(store, { authorize: () => { throw new Error("boom"); } }), async (origin) => {
+      const response = await fetch(`${origin}/dsh-model-router/config`);
+      assert.equal(response.status, 500);
+      assert.notEqual(response.status, 403);
+      assert.equal(await response.text(), "internal error");
+    });
+  } finally {
+    process.stderr.write = original;
+  }
+  assert.match(logged, /authorize failed/);
+  assert.match(logged, /\/dsh-model-router\/config/);
+  assert.match(logged, /boom/);
 });
